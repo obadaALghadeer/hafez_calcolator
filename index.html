@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>حاسبة التجميع — قابلة للتعديل</title>
+<style>
+  :root{
+    --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --accent:#38bdf8; --green:#22c55e;
+  }
+  *{box-sizing:border-box;font-family:"Cairo",system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+  html,body{height:100%;margin:0;background:var(--bg);color:#f8fafc;}
+  /* الواجهة تملأ الشاشة */
+  .wrap{max-width:480px;margin:0 auto;height:100vh;padding:12px;display:grid;grid-template-rows:auto auto auto 1fr auto auto;gap:10px;}
+  .card{background:var(--card);border-radius:14px;padding:12px;box-shadow:0 6px 30px rgba(2,6,23,0.6);}
+
+  h1{margin:0;text-align:center;color:var(--accent);font-size:20px;}
+  /* ازرار اللمس */
+  .touch-row{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;}
+  .btn{background:#334155;border:0;color:#e6eef6;padding:10px 8px;border-radius:10px;font-size:15px;cursor:pointer;touch-action:manipulation;}
+  .btn:active{transform:translateY(1px);}
+
+  /* السطر القابل للتعديل (التعبير) */
+  .expression{display:flex;gap:8px;align-items:center;overflow-x:auto;padding:10px;border-radius:10px;background:#0b1220;font-family:monospace;font-size:16px;}
+  .term{padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.02);display:inline-flex;align-items:center;gap:6px;cursor:default;white-space:nowrap;}
+  .term .price{color:var(--accent);font-weight:700;cursor:pointer;}
+  .term .qty{color:var(--muted);}
+
+  /* قائمة العناصر */
+  .items{overflow:hidden;padding:8px;display:flex;flex-direction:column;gap:6px;height:120px;}
+  .item{display:flex;justify-content:space-between;font-size:15px;color:#e6eef6;}
+  .subtotal{color:var(--muted);font-size:13px;}
+
+  /* المجموع */
+  .total{font-size:28px;text-align:center;color:var(--green);font-weight:700;}
+
+  /* بوكس السكاكر مربع */
+  .sweets{display:flex;flex-direction:column;align-items:center;justify-content:center;height:140px;border-radius:14px;background:#0b1220;padding:12px;border:2px solid rgba(56,189,248,0.08);}
+  .sweets .row{display:flex;gap:12px;align-items:center;justify-content:center;width:100%;flex-wrap:wrap;}
+  .pill{background:#071123;padding:8px 10px;border-radius:10px;font-weight:700;color:var(--accent);min-width:70px;text-align:center;}
+
+  /* input تحرير السعر */
+  .price-edit{width:80px;padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:#fff;font-weight:700;text-align:center;}
+
+  /* صغير */
+  .hint{text-align:center;color:var(--muted);font-size:13px;margin-top:6px;}
+  @media (max-width:380px){
+    .items{height:90px;}
+    .sweets{height:120px;}
+    .btn{font-size:13px;padding:8px;}
+    .total{font-size:22px;}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>💰 حاسبة التجميع السريعة</h1>
+    </div>
+
+    <!-- أزرار اللمس (الجوال) -->
+    <div class="card touch-row" id="touchButtons">
+      <!-- أزرار: 5,10,15,20,25,30 قروش -->
+      <button class="btn" data-c="5">5</button>
+      <button class="btn" data-c="10">10</button>
+      <button class="btn" data-c="15">15</button>
+      <button class="btn" data-c="20">20</button>
+      <button class="btn" data-c="25">25</button>
+      <button class="btn" data-c="30">30</button>
+    </div>
+
+    <!-- السطر (التعبير) القابل للتعديل -->
+    <div class="card expression" id="expression" aria-label="سلسلة التجميع اختر سعر للتعديل"></div>
+
+    <!-- قائمة العناصر -->
+    <div class="card items" id="items"></div>
+
+    <!-- المجموع -->
+    <div class="card total" id="total">المجموع: 0.00 دينار</div>
+
+    <!-- بوكس السكاكر -->
+    <div class="card sweets" id="sweetsBox">
+      <div class="row">
+        <div class="pill">25 × <span id="c25">0</span></div>
+        <div class="pill">15 × <span id="c15">0</span></div>
+        <div class="pill">10 × <span id="c10">0</span></div>
+        <div class="pill">5 × <span id="c5">0</span></div>
+      </div>
+    </div>
+
+    <div class="hint">اختصارات: 0=تصفير | 1→5ق .. 9→45ق (كل ضغطة تضيف) | Shift=1 دينار | Backspace=½ دينار | اضغط على رقم في المعادلة لتعدّله</div>
+  </div>
+
+<script>
+/* ===== بيانات داخلية بالقروش (عدد صحيح من القروش) =====
+   counts: Map<priceCents:number, qty:number>
+*/
+const counts = new Map();
+
+const expressionDiv = document.getElementById('expression');
+const itemsDiv = document.getElementById('items');
+const totalDiv = document.getElementById('total');
+const c25Span = document.getElementById('c25');
+const c15Span = document.getElementById('c15');
+const c10Span = document.getElementById('c10');
+const c5Span  = document.getElementById('c5');
+
+// إضافة عنصر (قروش)
+function addItem(cents, qty = 1) {
+  cents = Number(cents);
+  if (!Number.isFinite(cents) || cents <= 0) return;
+  if (counts.has(cents)) counts.set(cents, counts.get(cents) + qty);
+  else counts.set(cents, qty);
+  updateDisplay();
+}
+
+// تصفير
+function resetAll(){
+  counts.clear();
+  updateDisplay();
+}
+
+// بناء واجهة العرض
+function updateDisplay(){
+  // expression
+  expressionDiv.innerHTML = '';
+  for (let [price, qty] of counts) {
+    if (qty <= 0) continue;
+    const term = document.createElement('span');
+    term.className = 'term';
+    // price span (قابل للنقر للتحرير)
+    const priceSpan = document.createElement('span');
+    priceSpan.className = 'price';
+    priceSpan.textContent = String(price); // نعرض بالـقروش (مثلاً 25)
+    priceSpan.dataset.price = String(price);
+
+    // qty span
+    const qtySpan = document.createElement('span');
+    qtySpan.className = 'qty';
+    qtySpan.textContent = `*${qty}`;
+
+    // عند النقر على السعر نبدأ تحريره
+    priceSpan.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      startEditPrice(priceSpan, price);
+    });
+
+    term.appendChild(priceSpan);
+    term.appendChild(qtySpan);
+    expressionDiv.appendChild(term);
+    // فاصل تلقائي
+    const plus = document.createElement('span');
+    plus.style.opacity = '0.6';
+    plus.style.marginLeft = '6px';
+    plus.style.marginRight = '6px';
+    plus.textContent = '+';
+    expressionDiv.appendChild(plus);
+  }
+  // إزالة آخر +
+  if (expressionDiv.lastChild) expressionDiv.removeChild(expressionDiv.lastChild);
+
+  // جدول العناصر (قيمة × كمية) والساب توتال
+  itemsDiv.innerHTML = '';
+  let totalCents = 0;
+  for (let [price, qty] of counts) {
+    if (qty <= 0) continue;
+    const row = document.createElement('div');
+    row.className = 'item';
+    const left = document.createElement('div');
+    left.textContent = `${price} × ${qty}`; // price in qirsh
+    const subtotalCents = price * qty;
+    const subtotalDin = (subtotalCents / 100).toFixed(2);
+    const right = document.createElement('div');
+    right.innerHTML = `<span class="subtotal">= ${subtotalDin} دينار</span>`;
+    row.appendChild(left);
+    row.appendChild(right);
+    itemsDiv.appendChild(row);
+    totalCents += subtotalCents;
+  }
+
+  // المجموع النهائي بالـدينار
+  const totalDin = (totalCents / 100);
+  totalDiv.textContent = `المجموع: ${totalDin.toFixed(2)} دينار`;
+
+  // تحديث سكاكر: تقسيم إجمالي القروش على 25 ثم 15 ثم 10 ثم 5 (كل قيمة صفر لن تظهر)
+  updateSweets(totalCents);
+}
+
+// تحديث بوكس السكاكر
+function updateSweets(totalCents) {
+  let rem = Math.max(0, Math.round(totalCents));
+  const c25 = Math.floor(rem / 25); rem -= c25 * 25;
+  const c15 = Math.floor(rem / 15); rem -= c15 * 15;
+  const c10 = Math.floor(rem / 10); rem -= c10 * 10;
+  const c5  = Math.floor(rem / 5);  rem -= c5 * 5;
+
+  c25Span.textContent = c25 > 0 ? c25 : 0;
+  c15Span.textContent = c15 > 0 ? c15 : 0;
+  c10Span.textContent = c10 > 0 ? c10 : 0;
+  c5Span.textContent  = c5  > 0 ? c5  : 0;
+}
+
+// بدء تحرير سعر (input يظهر مكان السعر)
+function startEditPrice(priceSpan, oldPrice) {
+  // لا تكرر لو فيه input شغال
+  if (priceSpan.dataset.editing === '1') return;
+  priceSpan.dataset.editing = '1';
+
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '1';
+  input.step = '1';
+  input.className = 'price-edit';
+  input.value = String(oldPrice);
+  // استبدال السعر بالـ input
+  priceSpan.replaceWith(input);
+  input.focus();
+  input.select();
+
+  function commitChange(save) {
+    const val = parseInt(input.value, 10);
+    const newPrice = (save && Number.isFinite(val) && val > 0) ? val : oldPrice;
+    // احصل الكمية القديمة
+    const oldQty = counts.get(oldPrice) || 0;
+    // احذف المفتاح القديم
+    counts.delete(oldPrice);
+    // أدمج في المفتاح الجديد
+    if (counts.has(newPrice)) counts.set(newPrice, counts.get(newPrice) + oldQty);
+    else if (oldQty > 0) counts.set(newPrice, oldQty);
+    updateDisplay();
+  }
+
+  input.addEventListener('keydown', (ke) => {
+    if (ke.key === 'Enter') { ke.preventDefault(); commitChange(true); }
+    else if (ke.key === 'Escape') { ke.preventDefault(); commitChange(false); }
+  });
+  input.addEventListener('blur', () => commitChange(true));
+}
+
+// ربط أزرار اللمس
+document.getElementById('touchButtons').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const cents = parseInt(b.dataset.c, 10);
+  if (Number.isFinite(cents) && cents > 0) addItem(cents);
+});
+
+// اختصارات لوحة المفاتيح
+document.addEventListener('keydown', (e) => {
+  // لو فيه input يشتغل (مثل تحرير السعر)، لا نطبق اختصارات عامة إلا Enter/Escape داخل input
+  const active = document.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+    // لو input تحرير السعر: Enter و Escape تعامل داخل input، لذلك تجاهل
+    return;
+  }
+
+  const k = e.key;
+  // 0 => تصفير
+  if (k === '0') { e.preventDefault(); resetAll(); return; }
+
+  // 1..9 => مضاعفات الخمس قروش: 1->5, 2->10, ...9->45
+  if (/^[1-9]$/.test(k)) {
+    e.preventDefault();
+    const cents = parseInt(k, 10) * 5;
+    addItem(cents);
+    return;
+  }
+
+  // Shift => 1 دينار (100 قروش)
+  if (k === 'Shift') {
+    e.preventDefault();
+    addItem(100);
+    return;
+  }
+
+  // Backspace => 0.5 دينار (50 قروش) حسب طلبك
+  if (k === 'Backspace') {
+    e.preventDefault();
+    addItem(50);
+    return;
+  }
+
+  // Space => تفريغ (عملية جديدة)
+  if (k === ' ') {
+    e.preventDefault();
+    resetAll();
+    return;
+  }
+});
+
+// بداية
+updateDisplay();
+</script>
+</body>
+</html>
